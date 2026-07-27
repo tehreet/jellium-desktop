@@ -530,6 +530,11 @@ fn init_main_browser(
     jfn_cef::business_overlay::jfn_overlay_init(main_layer);
     tracing::info!(target: "Main", "[FLOW] jfn_overlay_init returned");
 
+    // Hand the main browser to the deep-link router (its own handle, held for
+    // the process lifetime) and replay a jellyfin:// link that LAUNCHED the
+    // app, which necessarily arrived before the browser existed.
+    jfn_cef::deeplink::set_main_layer(main_layer);
+
     (manager_thread, main_layer)
 }
 

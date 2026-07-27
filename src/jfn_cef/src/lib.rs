@@ -11,6 +11,7 @@ pub mod business_seerr;
 pub mod business_web;
 pub mod client;
 mod client_impl;
+pub mod deeplink;
 mod embedded_js;
 pub mod ffi;
 pub mod injection;

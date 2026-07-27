@@ -228,6 +228,41 @@ define_class!(
                 }
             }
         }
+
+        /// `jellyfin://` deep links. Registered for kInternetEventClass /
+        /// kAEGetURL in `macos_early_init`; macOS delivers the link here both
+        /// when the app is already running and when the link launched it.
+        /// Translation and navigation live in `jfn_cef::deeplink` so the
+        /// Windows protocol handler can share them.
+        #[unsafe(method(handleGetURLEvent:withReplyEvent:))]
+        unsafe fn handle_get_url(&self, event: *mut AnyObject, _reply: *mut AnyObject) {
+            unsafe {
+                if event.is_null() {
+                    return;
+                }
+                // keyDirectObject = '----'; the URL is the event's direct object.
+                const KEY_DIRECT_OBJECT: u32 = 0x2D_2D_2D_2D;
+                let desc: *mut AnyObject =
+                    msg_send![event, paramDescriptorForKeyword: KEY_DIRECT_OBJECT];
+                if desc.is_null() {
+                    return;
+                }
+                let ns: *mut AnyObject = msg_send![desc, stringValue];
+                if ns.is_null() {
+                    return;
+                }
+                let utf8: *const c_char = msg_send![ns, UTF8String];
+                if utf8.is_null() {
+                    return;
+                }
+                // A non-UTF-8 URL is not something we can route; drop it
+                // rather than guessing at an encoding.
+                let Ok(link) = std::ffi::CStr::from_ptr(utf8).to_str() else {
+                    return;
+                };
+                jfn_cef::deeplink::dispatch(link);
+            }
+        }
     }
 );
 
@@ -856,6 +891,22 @@ pub fn macos_early_init() {
             andSelector: sel,
             forEventClass: K_CORE_EVENT_CLASS,
             andEventID: K_AE_REOPEN_APPLICATION,
+        ];
+
+        // Install Apple-event GetURL handler (jellyfin:// deep links). Must be
+        // registered before the run loop starts so a link that LAUNCHED the app
+        // is not dropped -- the event is delivered very early, well before the
+        // main browser exists, which jfn_cef::deeplink handles by deferring.
+        // kInternetEventClass = 'GURL', kAEGetURL = 'GURL'.
+        const K_INTERNET_EVENT_CLASS: u32 = 0x47_55_52_4C; // 'GURL'
+        const K_AE_GET_URL: u32 = 0x47_55_52_4C; // 'GURL'
+        let url_sel = sel!(handleGetURLEvent:withReplyEvent:);
+        let _: () = msg_send![
+            ae_mgr,
+            setEventHandler: app_obj,
+            andSelector: url_sel,
+            forEventClass: K_INTERNET_EVENT_CLASS,
+            andEventID: K_AE_GET_URL,
         ];
 
         // Subprocesses (GPU, renderer): hide from Dock and skip menu setup.
