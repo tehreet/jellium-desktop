@@ -95,7 +95,11 @@ fn init_single_instance(deep_link: Option<&str>) -> bool {
     let ok = plat().single_instance_start_listener(
         &id,
         Box::new(|signal: &jfn_platform_abi::InstanceSignal| {
-            // TODO: raise window via xdg-activation (signal.activation_token)
+            // Raise first: the user asked for this app, so put its window in
+            // front whether or not a link came with it. Backends that cannot
+            // honour a raise yet (Wayland/X11, which need the activation
+            // token) no-op.
+            plat().raise_window(&signal.activation_token);
             if let Some(link) = &signal.deep_link {
                 jfn_cef::deeplink::dispatch(link);
             }

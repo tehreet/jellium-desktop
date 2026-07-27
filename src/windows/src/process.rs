@@ -47,6 +47,7 @@ mod single_instance {
     use windows_sys::Win32::System::Threading::{
         CreateEventA, INFINITE, SetEvent, WaitForMultipleObjects,
     };
+    use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
     use jfn_platform_abi::instance_signal::{self, MAX_SIGNAL_LEN};
     use jfn_platform_abi::{Callback, InstanceSignal};
@@ -79,6 +80,18 @@ mod single_instance {
         if pipe == INVALID_HANDLE_VALUE {
             return false;
         }
+        // Windows only lets the CURRENT foreground process hand the foreground
+        // to another one. We are that process: the shell just launched us for
+        // the user's click. Pass the right on before signalling, or the
+        // instance we are waking cannot raise itself and the user's click
+        // appears to do nothing.
+        //
+        // ASFW_ANY rather than the target's PID because the pipe is inbound
+        // only -- we never learn who is listening. The grant lasts until the
+        // next foreground change, so the window it opens is this handover.
+        const ASFW_ANY: u32 = u32::MAX;
+        unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+
         // Windows has no activation token; the link is the whole payload.
         let msg = instance_signal::encode("", deep_link);
         let mut written: u32 = 0;

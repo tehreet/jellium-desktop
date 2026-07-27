@@ -525,6 +525,10 @@ impl Platform for WindowsPlatform {
         process::stop_listener(instance_id);
     }
 
+    fn raise_window(&self, _activation_token: &str) {
+        platform::win_raise_window();
+    }
+
     fn register_url_scheme(&self) {
         deeplink::register_url_scheme();
     }

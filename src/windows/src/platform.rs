@@ -22,8 +22,9 @@ use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::WindowsAndMessaging::{
     CWPRETSTRUCT, CallNextHookEx, GWL_STYLE, GetWindowLongPtrW, GetWindowRect,
     GetWindowThreadProcessId, HHOOK, IsIconic, IsZoomed, SIZE_MINIMIZED, SPI_GETWORKAREA,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowsHookExW, SystemParametersInfoW,
-    UnhookWindowsHookEx, WH_CALLWNDPROCRET, WM_CLOSE, WM_SIZE, WS_CAPTION, WS_THICKFRAME,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowsHookExW,
+    SystemParametersInfoW, UnhookWindowsHookEx, WH_CALLWNDPROCRET, WM_CLOSE, WM_SIZE, WS_CAPTION,
+    WS_THICKFRAME,
 };
 
 use jfn_mpv::api::{
@@ -173,6 +174,39 @@ pub fn win_set_fullscreen(fullscreen: bool) {
     if !fullscreen && should_restore_maximized {
         jfn_mpv_set_window_maximized(true);
     }
+}
+
+/// Bring the app window to the front, restoring it if minimized.
+///
+/// Called when a second launch hands this instance a deep link (or a bare
+/// raise) and exits: the user asked for the app, so the window they asked for
+/// has to be the one in front.
+///
+/// Windows only grants the foreground to a process that already has it, so
+/// this alone is not enough — the handover would leave the window blinking in
+/// the taskbar behind whatever the link was clicked in. The second process
+/// therefore calls `AllowSetForegroundWindow` before signalling, passing its
+/// own (freshly-launched, foreground-eligible) right along to us. See
+/// `process::try_signal_existing`.
+///
+/// Un-minimizing goes through mpv rather than `ShowWindow` so mpv stays the
+/// one source of truth for window state, as everywhere else in this file.
+pub fn win_raise_window() {
+    let hwnd_raw = STATE.lock().mpv_hwnd_raw;
+    if hwnd_raw == 0 {
+        return;
+    }
+    let hwnd = hwnd_from_raw(hwnd_raw);
+
+    // A minimized window cannot take the foreground; restore it first.
+    if unsafe { IsIconic(hwnd) }.as_bool() {
+        jfn_mpv_set_window_minimized(false);
+    }
+
+    // Fails when the OS declines the foreground change (the grant expired, or
+    // the user is mid-interaction elsewhere). Nothing to recover -- the window
+    // still flashes in the taskbar, which is Windows' own fallback.
+    let _ = unsafe { SetForegroundWindow(hwnd) };
 }
 
 pub fn win_toggle_fullscreen() {

@@ -629,6 +629,16 @@ pub trait Platform: Send + Sync {
         process::stop_listener(instance_id);
     }
 
+    /// Bring the app window to the front after a second launch handed this
+    /// instance a raise (and possibly a deep link) and exited.
+    ///
+    /// `activation_token` is the desktop activation token the sender passed
+    /// along, or empty when it had none — Wayland requires one to raise
+    /// legitimately; Windows and macOS ignore it.
+    ///
+    /// Default is a no-op: only backends that can honour a raise implement it.
+    fn raise_window(&self, _activation_token: &str) {}
+
     /// Claim `jellyfin://` for this executable with the OS.
     ///
     /// No-op by default because most platforms declare the scheme statically
