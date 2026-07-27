@@ -82,6 +82,7 @@ mod single_instance {
     use std::thread::{self, JoinHandle};
 
     use super::super::Callback;
+    use crate::instance_signal::{self, MAX_SIGNAL_LEN};
 
     static LISTEN_FD: AtomicI32 = AtomicI32::new(-1);
     static WAKE_READ: AtomicI32 = AtomicI32::new(-1);
@@ -102,7 +103,7 @@ mod single_instance {
         PathBuf::from(format!("/tmp/jellium-desktop-{uid}-{instance_id}.sock"))
     }
 
-    pub fn try_signal_existing(instance_id: &str) -> bool {
+    pub fn try_signal_existing(instance_id: &str, deep_link: Option<&str>) -> bool {
         let path = socket_path(instance_id);
         let Ok(addr) = UnixAddr::new(&path) else {
             return false;
@@ -124,15 +125,9 @@ mod single_instance {
             return false;
         }
 
-        let mut msg = String::from("raise");
-        if let Ok(token) = std::env::var("XDG_ACTIVATION_TOKEN")
-            && !token.is_empty()
-        {
-            msg.push(' ');
-            msg.push_str(&token);
-        }
-        msg.push('\n');
-        let _ = write(&fd, msg.as_bytes());
+        let token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
+        let msg = instance_signal::encode(&token, deep_link);
+        let _ = write(&fd, &msg);
         true
     }
 
@@ -161,7 +156,7 @@ mod single_instance {
                 continue;
             };
             let client = unsafe { OwnedFd::from_raw_fd(client) };
-            let mut buf = [0u8; 256];
+            let mut buf = [0u8; MAX_SIGNAL_LEN];
             let n = read(&client, &mut buf);
             drop(client);
             let Ok(n) = n else {
@@ -170,20 +165,10 @@ mod single_instance {
             if n == 0 {
                 continue;
             }
-            let line = &buf[..n];
-            if !line.starts_with(b"raise") {
+            let Some(signal) = instance_signal::decode(&buf[..n]) else {
                 continue;
-            }
-            let token = if let Some(rest) = line.strip_prefix(b"raise ") {
-                let mut end = rest.len();
-                while end > 0 && (rest[end - 1] == b'\n' || rest[end - 1] == b'\r') {
-                    end -= 1;
-                }
-                String::from_utf8_lossy(&rest[..end]).into_owned()
-            } else {
-                String::new()
             };
-            cb(&token);
+            cb(&signal);
         }
     }
 

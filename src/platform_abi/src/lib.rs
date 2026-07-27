@@ -19,6 +19,7 @@ pub mod cef_host;
 pub mod context_menu;
 pub mod dropdown;
 pub mod geometry;
+pub mod instance_signal;
 pub mod media_sink;
 pub mod mpv_host;
 #[cfg_attr(unix, path = "process_unix.rs")]
@@ -42,6 +43,7 @@ pub use geometry::{
     BootGeometry, LogicalSize, PhysicalSize, Scale, SurfaceSize, WindowExtent, WindowGeometry,
     WindowPos,
 };
+pub use instance_signal::InstanceSignal;
 pub use media_sink::MediaSink;
 pub use mpv_host::{DefaultMpvHost, MpvHost};
 pub use window_source::{
@@ -356,9 +358,9 @@ pub enum IdleInhibitLevel {
 /// in-crate; callers only ever hold the raw pointer.
 pub type SurfaceHandle = *mut c_void;
 
-/// Single-instance listener callback; the `&str` is the activation token
-/// (empty on Windows / when none).
-pub type Callback = Box<dyn Fn(&str) + Send>;
+/// Single-instance listener callback, run with whatever the second launch
+/// handed over — an activation token, a `jellyfin://` deep link, or neither.
+pub type Callback = Box<dyn Fn(&InstanceSignal) + Send>;
 
 /// Process-wide platform handle. Optional methods have no-op defaults so
 /// backends only override what they care about.
@@ -610,12 +612,15 @@ pub trait Platform: Send + Sync {
         process::install_shutdown(on_shutdown);
     }
 
+    /// Hand this launch over to an instance already running, along with the
+    /// `jellyfin://` link it was asked to open (if any).
+    ///
     /// Returns `true` if an existing instance was reached (caller should exit).
-    fn single_instance_try_signal(&self, instance_id: &str) -> bool {
-        process::try_signal_existing(instance_id)
+    fn single_instance_try_signal(&self, instance_id: &str, deep_link: Option<&str>) -> bool {
+        process::try_signal_existing(instance_id, deep_link)
     }
 
-    /// `cb` runs on the listener thread with the activation token.
+    /// `cb` runs on the listener thread with what the second launch handed over.
     fn single_instance_start_listener(&self, instance_id: &str, cb: Callback) -> bool {
         process::start_listener(instance_id, cb)
     }
@@ -623,6 +628,15 @@ pub trait Platform: Send + Sync {
     fn single_instance_stop(&self, instance_id: &str) {
         process::stop_listener(instance_id);
     }
+
+    /// Claim `jellyfin://` for this executable with the OS.
+    ///
+    /// No-op by default because most platforms declare the scheme statically
+    /// and there is nothing to do at runtime: macOS reads it from the bundle's
+    /// `Info.plist`, Linux from the `.desktop` file. Windows has no such
+    /// manifest — the claim is a registry key naming an absolute exe path — so
+    /// the Windows backend writes it here.
+    fn register_url_scheme(&self) {}
 }
 
 // =====================================================================

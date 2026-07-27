@@ -83,16 +83,22 @@ fn init_logging(log_file: Option<String>, log_level: &str) {
     }
 }
 
-fn init_single_instance() -> bool {
+/// Returns `false` when another instance took over this launch and we should
+/// exit. `deep_link` is handed to that instance so a link clicked while the app
+/// is already running is opened by the window the user can actually see.
+fn init_single_instance(deep_link: Option<&str>) -> bool {
     let id = crate::instance_id::instance_id();
-    if plat().single_instance_try_signal(&id) {
+    if plat().single_instance_try_signal(&id, deep_link) {
         tracing::info!(target: "Main", "Signaled existing instance, exiting");
         return false;
     }
     let ok = plat().single_instance_start_listener(
         &id,
-        Box::new(|_token: &str| {
-            // TODO: raise window via xdg-activation
+        Box::new(|signal: &jfn_platform_abi::InstanceSignal| {
+            // TODO: raise window via xdg-activation (signal.activation_token)
+            if let Some(link) = &signal.deep_link {
+                jfn_cef::deeplink::dispatch(link);
+            }
         }),
     );
     if !ok {
@@ -574,8 +580,18 @@ pub fn jfn_app_main() -> c_int {
 
     plat().install_shutdown_handler(jfn_playback::jfn_shutdown_initiate);
 
-    if !init_single_instance() {
+    if !init_single_instance(cli.deep_link.as_deref()) {
         return 0;
+    }
+
+    // We are the instance that will serve links from now on, so make sure the
+    // OS points `jellyfin://` at this binary.
+    plat().register_url_scheme();
+
+    // A link that LAUNCHED us: the browser does not exist yet, so this parks it
+    // and `jfn_cef::deeplink::set_main_layer` replays it once it does.
+    if let Some(link) = cli.deep_link.as_deref() {
+        jfn_cef::deeplink::dispatch(link);
     }
 
     setup_mpv_environment();

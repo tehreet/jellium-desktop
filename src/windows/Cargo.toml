@@ -36,9 +36,15 @@ windows = { workspace = true, features = [
 ] }
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
+    # Everything here that takes a SECURITY_ATTRIBUTES (CreateFileA,
+    # CreateNamedPipeA, CreateEventA, RegCreateKeyExW) is gated on this. It was
+    # reaching us only via feature unification with another workspace member —
+    # declare it, so this crate does not break when that member changes.
+    "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
     "Win32_System_Pipes",
+    "Win32_System_Registry",
     "Win32_System_Threading",
 ] }
 windows-core.workspace = true

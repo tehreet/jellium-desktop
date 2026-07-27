@@ -153,8 +153,14 @@ mod tests {
 
     #[test]
     fn strips_scheme_case_insensitively() {
-        assert_eq!(strip_scheme("jellyfin://syncplay/join"), Some("syncplay/join"));
-        assert_eq!(strip_scheme("JELLYFIN://syncplay/join"), Some("syncplay/join"));
+        assert_eq!(
+            strip_scheme("jellyfin://syncplay/join"),
+            Some("syncplay/join")
+        );
+        assert_eq!(
+            strip_scheme("JELLYFIN://syncplay/join"),
+            Some("syncplay/join")
+        );
     }
 
     #[test]

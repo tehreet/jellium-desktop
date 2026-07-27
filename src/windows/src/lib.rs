@@ -9,6 +9,7 @@ use std::sync::atomic::Ordering;
 pub use jfn_platform_abi::{DisplayBackend, JfnPopupRequest, JfnRect, Platform, WindowDecorations};
 
 mod compositor;
+mod deeplink;
 mod dropdown;
 mod input;
 mod mpv_host;
@@ -508,8 +509,8 @@ impl Platform for WindowsPlatform {
         process::install_shutdown(on_shutdown);
     }
 
-    fn single_instance_try_signal(&self, instance_id: &str) -> bool {
-        process::try_signal_existing(instance_id)
+    fn single_instance_try_signal(&self, instance_id: &str, deep_link: Option<&str>) -> bool {
+        process::try_signal_existing(instance_id, deep_link)
     }
 
     fn single_instance_start_listener(
@@ -522,6 +523,10 @@ impl Platform for WindowsPlatform {
 
     fn single_instance_stop(&self, instance_id: &str) {
         process::stop_listener(instance_id);
+    }
+
+    fn register_url_scheme(&self) {
+        deeplink::register_url_scheme();
     }
 }
 

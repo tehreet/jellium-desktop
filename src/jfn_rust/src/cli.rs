@@ -70,6 +70,18 @@ pub struct Cli {
     #[arg(long, action = ArgAction::SetTrue)]
     pub disable_gpu_compositing: bool,
 
+    /// A `jellyfin://` deep link to open, e.g.
+    /// jellyfin://syncplay/join?groupId=<id>&itemId=<id>.
+    ///
+    /// Positional because that is how the OS delivers it: the Windows protocol
+    /// handler is registered as `"<exe>" "%1"`, so a clicked link arrives as a
+    /// bare argument. Anything that is not a `jellyfin://` URL is logged and
+    /// ignored downstream rather than rejected here — argv is an OS-driven
+    /// surface, and refusing to start over a stray argument is the worse
+    /// failure.
+    #[arg(value_name = "URL")]
+    pub deep_link: Option<String>,
+
     #[cfg(target_os = "linux")]
     #[command(flatten)]
     pub linux: jfn_linux_util::cli::LinuxArgs,
@@ -212,6 +224,7 @@ mod tests {
         assert!(!a.audio_exclusive);
         assert!(!a.disable_gpu_compositing);
         assert!(a.remote_debug_port.is_none());
+        assert!(a.deep_link.is_none());
         #[cfg(target_os = "linux")]
         {
             assert!(a.linux.platform.is_none());
@@ -220,8 +233,39 @@ mod tests {
     }
 
     #[test]
-    fn positional_is_error() {
-        assert!(try_parse(&["app", "positional"]).is_err());
+    fn deep_link_positional() {
+        let link = "jellyfin://syncplay/join?groupId=a&itemId=b";
+        assert_eq!(ok(&["app", link]).deep_link.as_deref(), Some(link));
+    }
+
+    /// argv is an OS-driven surface; a non-`jellyfin://` argument must still
+    /// start the app (it is dropped by `jfn_cef::deeplink`, which owns the
+    /// scheme check) rather than abort the launch.
+    #[test]
+    fn deep_link_accepts_any_single_positional() {
+        assert_eq!(
+            ok(&["app", "nonsense"]).deep_link.as_deref(),
+            Some("nonsense")
+        );
+    }
+
+    #[test]
+    fn deep_link_absent() {
+        assert!(ok(&["app"]).deep_link.is_none());
+    }
+
+    /// Only one link can be opened, and a second positional means we
+    /// misunderstood the invocation.
+    #[test]
+    fn second_positional_is_error() {
+        assert!(try_parse(&["app", "jellyfin://home", "jellyfin://home"]).is_err());
+    }
+
+    #[test]
+    fn deep_link_alongside_flags() {
+        let a = ok(&["app", "--log-level", "debug", "jellyfin://home"]);
+        assert_eq!(a.deep_link.as_deref(), Some("jellyfin://home"));
+        assert_eq!(a.log_level.as_deref(), Some("debug"));
     }
 
     #[test]

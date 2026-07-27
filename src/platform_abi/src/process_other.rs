@@ -4,7 +4,7 @@ use super::Callback;
 
 pub fn install_shutdown(_on_shutdown: fn()) {}
 
-pub fn try_signal_existing(_instance_id: &str) -> bool {
+pub fn try_signal_existing(_instance_id: &str, _deep_link: Option<&str>) -> bool {
     false
 }
 
