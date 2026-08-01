@@ -16,6 +16,9 @@ use std::thread::{self, JoinHandle};
 
 const DEVICE_NAME_MAX: usize = 64;
 const HWDEC_DEFAULT: &str = "no";
+const PIP_HEIGHT_DEFAULT: i32 = 320;
+const PIP_HEIGHT_MIN: i32 = 120;
+const PIP_HEIGHT_MAX: i32 = 2160;
 
 #[derive(Clone, Copy, Debug)]
 pub struct JfnWindowGeometry {
@@ -60,6 +63,7 @@ struct SettingsData {
     force_transcoding: bool,
     window_decorations: Option<WindowDecorations>,
     hide_scrollbar: bool,
+    pip_height: i32,
 }
 
 impl Default for SettingsData {
@@ -79,6 +83,7 @@ impl Default for SettingsData {
             force_transcoding: false,
             window_decorations: None,
             hide_scrollbar: true,
+            pip_height: PIP_HEIGHT_DEFAULT,
         }
     }
 }
@@ -159,6 +164,9 @@ impl SettingsData {
         if let Some(b) = v.get("hideScrollbar").and_then(Value::as_bool) {
             self.hide_scrollbar = b;
         }
+        if let Some(n) = v.get("pipHeight").and_then(Value::as_i64) {
+            self.pip_height = (n as i32).clamp(PIP_HEIGHT_MIN, PIP_HEIGHT_MAX);
+        }
     }
 
     fn to_json(&self) -> Value {
@@ -225,6 +233,9 @@ impl SettingsData {
         if !self.hide_scrollbar {
             o.insert("hideScrollbar".into(), Value::Bool(false));
         }
+        if self.pip_height != PIP_HEIGHT_DEFAULT {
+            o.insert("pipHeight".into(), json!(self.pip_height));
+        }
         if !self.device_name.is_empty() {
             o.insert("deviceName".into(), Value::String(self.device_name.clone()));
         }
@@ -270,6 +281,7 @@ impl SettingsData {
         // windowDecorations is absent: resolving its effective value needs the
         // Platform default, unavailable in the CEF renderer where cli_json runs.
         o.insert("hideScrollbar".into(), Value::Bool(self.hide_scrollbar));
+        o.insert("pipHeight".into(), json!(self.pip_height));
         if !self.device_name.is_empty() {
             o.insert("deviceName".into(), Value::String(self.device_name.clone()));
         }
@@ -556,6 +568,14 @@ pub fn titlebar_theme_color() -> bool {
     window_decorations_mode() == WindowDecorations::ServerThemed
 }
 bool_accessors!(hide_scrollbar, set_hide_scrollbar, hide_scrollbar);
+
+/// Target logical height of the mini-player (PiP) window, in pixels.
+pub fn pip_height() -> i32 {
+    state().lock().data.pip_height
+}
+pub fn set_pip_height(v: i32) {
+    state().lock().data.pip_height = v.clamp(PIP_HEIGHT_MIN, PIP_HEIGHT_MAX);
+}
 
 pub fn window_geometry() -> JfnWindowGeometry {
     state().lock().data.window

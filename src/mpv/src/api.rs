@@ -534,6 +534,30 @@ pub fn jfn_mpv_set_window_maximized(v: bool) {
 pub fn jfn_mpv_set_force_window_position(v: bool) {
     unsafe { set_flag(c"force-window-position", v) };
 }
+pub fn jfn_mpv_set_ontop(v: bool) {
+    unsafe { set_flag(c"ontop", v) };
+}
+/// Show or hide the window decorations (titlebar). PiP mode turns this
+/// off for a chromeless mini-window. On macOS mpv applies it live via
+/// `VOCTRL_VO_OPTS_CHANGED` (hides the hover titlebar overlay).
+pub fn jfn_mpv_set_border(v: bool) {
+    unsafe { set_flag(c"border", v) };
+}
+/// Lock the window's aspect ratio to the video's (mpv resizes one axis to
+/// follow the other). Boot sets this `no`; PiP mode flips it on.
+pub fn jfn_mpv_set_keepaspect_window(v: bool) {
+    unsafe { set_flag(c"keepaspect-window", v) };
+}
+/// Resize the window to `scale` × the video's display size, live. This is
+/// the only runtime "set the window size" mpv offers — `geometry` only
+/// applies at the next file load.
+pub fn jfn_mpv_set_window_scale(scale: f64) {
+    unsafe { set_double(c"current-window-scale", scale) };
+}
+// NOTE: no sync `dwidth`/`dheight` getter here on purpose — a synchronous
+// `mpv_get_property` from the main thread can deadlock against the VO's
+// `DispatchQueue.main.sync` on macOS. Read the observed cache via
+// `jfn_playback::ingest_driver::jfn_playback_video_display_size` instead.
 pub unsafe fn jfn_mpv_set_geometry(g: *const c_char) {
     let Some(g) = (unsafe { cstr(g) }) else {
         return;

@@ -50,6 +50,7 @@ pub(crate) enum NativeFunction {
     SetOsdVisible,
     ToggleFullscreen,
     SeerrToggle,
+    PipSet,
     GetSavedServerUrl,
     NavigateMain,
     DismissOverlay,
@@ -101,6 +102,7 @@ impl NativeFunction {
             "setOsdVisible" => Self::SetOsdVisible,
             "toggleFullscreen" => Self::ToggleFullscreen,
             "seerrToggle" => Self::SeerrToggle,
+            "pipSet" => Self::PipSet,
             "getSavedServerUrl" => Self::GetSavedServerUrl,
             "navigateMain" => Self::NavigateMain,
             "dismissOverlay" => Self::DismissOverlay,
@@ -153,6 +155,7 @@ impl NativeFunction {
             Self::SetOsdVisible => "setOsdVisible",
             Self::ToggleFullscreen => "toggleFullscreen",
             Self::SeerrToggle => "seerrToggle",
+            Self::PipSet => "pipSet",
             Self::GetSavedServerUrl => "getSavedServerUrl",
             Self::NavigateMain => "navigateMain",
             Self::DismissOverlay => "dismissOverlay",
@@ -266,6 +269,7 @@ const WEB_FUNCTIONS: &[NativeFunction] = &[
     NativeFunction::SetOsdVisible,
     NativeFunction::ToggleFullscreen,
     NativeFunction::SeerrToggle,
+    NativeFunction::PipSet,
 ];
 
 const WEB_SCRIPTS: &[InjectedScript] = &[

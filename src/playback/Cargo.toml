@@ -10,6 +10,7 @@ crate-type = ["rlib"]
 
 [dependencies]
 parking_lot.workspace = true
+jfn-config = { path = "../config" }
 jfn-mpv = { path = "../mpv" }
 jfn-platform-abi = { path = "../platform_abi" }
 jfn-wake-event = { path = "../wake_event" }

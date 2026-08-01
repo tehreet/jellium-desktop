@@ -180,6 +180,11 @@ struct RootState {
     present: Option<Presented>,
     scale_discovery: ScaleDiscovery,
     pre_fs_maximized: bool,
+    /// App-requested floating size (PiP) that must survive an in-flight
+    /// un-maximize/un-fullscreen configure round-trip: applied once the
+    /// compositor confirms `Floating`, instead of the compositor's restore
+    /// size. Cleared on PiP exit and on user-initiated mode changes.
+    pip_pending: Option<(i32, i32)>,
 }
 
 /// Upper bound on the fallback probe: it round-trips on a second display
@@ -565,6 +570,8 @@ enum WindowCommand {
     },
     SetMaximized(bool),
     Minimize,
+    SetFloatingSize(i32, i32),
+    SetPipTitle(bool),
     #[cfg(feature = "kde-palette")]
     SetTitlebarPalette(String),
 }
@@ -588,6 +595,8 @@ fn apply_command(state: &mut RootState, cmd: WindowCommand) {
             }
         }
         WindowCommand::Resize { serial, edge } => {
+            // A user-initiated resize supersedes a pending PiP size.
+            state.pip_pending = None;
             if let Some(seat) = &state.seat {
                 match xdg_toplevel::ResizeEdge::try_from(edge) {
                     Ok(e) => state.toplevel.resize(seat, serial, e),
@@ -601,12 +610,48 @@ fn apply_command(state: &mut RootState, cmd: WindowCommand) {
         }
         WindowCommand::SetMaximized(on) => {
             if on {
+                // A user-initiated maximize supersedes a pending PiP size.
+                state.pip_pending = None;
                 state.toplevel.set_maximized();
             } else {
                 state.toplevel.unset_maximized();
+                // An explicit unmaximize (PiP entry) also cancels the
+                // "re-maximize after fullscreen exit" intent, so a PiP entry
+                // from fullscreen-over-maximized doesn't get re-maximized by
+                // apply_fullscreen(false).
+                state.pre_fs_maximized = false;
             }
         }
         WindowCommand::Minimize => state.toplevel.set_minimized(),
+        WindowCommand::SetFloatingSize(w, h) => {
+            if matches!(state.mode, crate::window_state::WindowMode::Floating) {
+                // App-initiated floating resize: seed the size the way the
+                // toplevel configure handler does, but there is no configure
+                // (and hence no xdg_surface.configure) coming for it, so drive
+                // the present directly like the preferred_scale path.
+                state.pending_w = NonZeroI32::new(w);
+                state.pending_h = NonZeroI32::new(h);
+                state.try_present();
+            } else {
+                // Maximized/fullscreen/tiled: an un-maximize/un-fullscreen
+                // round-trip is in flight and presenting now would both
+                // violate the compositor-mandated size and be clobbered by
+                // the reply configure. Defer until the compositor confirms
+                // Floating (toplevel Configure handler).
+                state.pip_pending = Some((w, h));
+            }
+        }
+        WindowCommand::SetPipTitle(pip) => {
+            if !pip {
+                // PiP exited before the deferred size applied — drop it.
+                state.pip_pending = None;
+            }
+            state.toplevel.set_title(if pip {
+                format!("{TITLE} — PiP")
+            } else {
+                TITLE.to_owned()
+            });
+        }
         #[cfg(feature = "kde-palette")]
         WindowCommand::SetTitlebarPalette(path) => {
             if let Some(p) = &state.palette {
@@ -632,6 +677,14 @@ pub(crate) fn start_resize(edge: u32) {
     });
 }
 
+pub(crate) fn set_floating_size(w: i32, h: i32) {
+    push_command(WindowCommand::SetFloatingSize(w, h));
+}
+
+pub(crate) fn set_pip_title(pip: bool) {
+    push_command(WindowCommand::SetPipTitle(pip));
+}
+
 // Fullscreen requests posted here and applied on the root thread by
 // `apply_fullscreen`. The mode read and the protocol request must stay on that
 // thread — the sole mutator/reader of `RootState.mode` — so a configure can't
@@ -654,6 +707,8 @@ pub(crate) fn toggle_fullscreen() {
 
 fn apply_fullscreen(state: &mut RootState, on: bool) {
     if on {
+        // A user-initiated fullscreen supersedes a pending PiP size.
+        state.pip_pending = None;
         // A fullscreen-enter received while already fullscreen must not overwrite
         // the saved restore mode, so capture it only when entering from another mode.
         if !matches!(state.mode, crate::window_state::WindowMode::Fullscreen) {
@@ -1114,6 +1169,7 @@ pub(crate) fn ensure_started() {
         present: None,
         scale_discovery: ScaleDiscovery::Idle,
         pre_fs_maximized: false,
+        pip_pending: None,
     };
 
     let Some(wake) = jfn_wake_event::WakeEvent::new().map(Arc::new) else {
@@ -1345,6 +1401,17 @@ impl Dispatch<XdgToplevel, ()> for RootState {
                 } else {
                     crate::window_state::WindowMode::Floating
                 };
+                // A deferred app-requested floating size (PiP) overrides the
+                // compositor's restore size once Floating is confirmed —
+                // protocol-legal, floating configure sizes are only a hint.
+                // While still maximized/fullscreen/tiled it stays pending for
+                // a later configure.
+                if matches!(state.mode, crate::window_state::WindowMode::Floating)
+                    && let Some((w, h)) = state.pip_pending.take()
+                {
+                    state.pending_w = NonZeroI32::new(w);
+                    state.pending_h = NonZeroI32::new(h);
+                }
                 if suspended != state.suspended {
                     state.suspended = suspended;
                     crate::window_state::feed_suspended(suspended);

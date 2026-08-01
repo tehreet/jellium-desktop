@@ -10,7 +10,7 @@
 
 use parking_lot::Mutex;
 use std::ffi::{c_int, c_void};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, Ordering};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, Sel};
@@ -210,6 +210,64 @@ static G_PENDING_CURSOR: AtomicI32 = AtomicI32::new(CursorShape::Pointer.as_raw(
 /// held during drags). Touched only from the main thread.
 static G_MOUSE_BUTTON_MODIFIERS: AtomicU32 = AtomicU32::new(0);
 
+/// The most recent left-button mousedown NSEvent (retained) and its
+/// view-space location. Mouse input reaches the web layer through an
+/// async OSR round-trip, so by the time the browser process handles a
+/// `windowStartMove` request `[NSApp currentEvent]` may already be a
+/// later event; `window_start_move` consumes this slot instead. Touched
+/// only from the main thread.
+static G_LAST_LEFT_MOUSE_DOWN: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
+static G_LAST_LEFT_MOUSE_DOWN_X: AtomicI32 = AtomicI32::new(0);
+static G_LAST_LEFT_MOUSE_DOWN_Y: AtomicI32 = AtomicI32::new(0);
+
+/// Retain `event` (a left-button mousedown) into the slot, or clear it
+/// with `None` (on mouseup). Releases whatever was there before.
+fn store_last_left_mouse_down(view: &InputView, event: Option<&AnyObject>) {
+    let new: *mut AnyObject = match event {
+        Some(e) => {
+            let loc = mouse_loc_in_view(view, e);
+            G_LAST_LEFT_MOUSE_DOWN_X.store(loc.x as i32, Ordering::SeqCst);
+            G_LAST_LEFT_MOUSE_DOWN_Y.store(loc.y as i32, Ordering::SeqCst);
+            unsafe { msg_send![e, retain] }
+        }
+        None => std::ptr::null_mut(),
+    };
+    let old = G_LAST_LEFT_MOUSE_DOWN.swap(new, Ordering::SeqCst);
+    if !old.is_null() {
+        let _: () = unsafe { msg_send![old, release] };
+    }
+}
+
+/// Take the retained left-button mousedown for an AppKit window drag.
+/// Returns the +1-retained NSEvent (caller releases), or null when no
+/// press is pending or the button has already been released — handing
+/// AppKit a stale event after the up can stick the window to the cursor.
+/// Forwards a synthetic left-button up to CEF at the press location
+/// first (clearing the button modifier bit), because the real mouseup
+/// goes to the drag session and never reaches the input view, which
+/// would leave Blink's left button stuck down.
+pub fn jfn_input_macos_take_window_drag_event() -> *mut AnyObject {
+    let event = G_LAST_LEFT_MOUSE_DOWN.swap(std::ptr::null_mut(), Ordering::SeqCst);
+    if event.is_null() {
+        return std::ptr::null_mut();
+    }
+    let pressed: u64 = unsafe { msg_send![objc2::class!(NSEvent), pressedMouseButtons] };
+    if pressed & 1 == 0 {
+        let _: () = unsafe { msg_send![event, release] };
+        return std::ptr::null_mut();
+    }
+    let mods = G_MOUSE_BUTTON_MODIFIERS.load(Ordering::SeqCst) & !EVENTFLAG_LEFT_MOUSE_BUTTON;
+    G_MOUSE_BUTTON_MODIFIERS.store(mods, Ordering::SeqCst);
+    jfn_input_dispatch_mouse_button(
+        BTN_LEFT,
+        0,
+        G_LAST_LEFT_MOUSE_DOWN_X.load(Ordering::SeqCst),
+        G_LAST_LEFT_MOUSE_DOWN_Y.load(Ordering::SeqCst),
+        mods,
+    );
+    event
+}
+
 unsafe fn ns_cursor_for(shape: CursorShape) -> *mut AnyObject {
     use CursorShape::*;
     let cls = objc2::class!(NSCursor);
@@ -370,10 +428,12 @@ define_class!(
         // ---- Mouse buttons ----
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &AnyObject) {
+            store_last_left_mouse_down(self, Some(event));
             dispatch_mouse_button(self, event, BTN_LEFT, true);
         }
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, event: &AnyObject) {
+            store_last_left_mouse_down(self, None);
             dispatch_mouse_button(self, event, BTN_LEFT, false);
         }
         #[unsafe(method(rightMouseDown:))]

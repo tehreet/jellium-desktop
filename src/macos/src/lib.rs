@@ -74,6 +74,56 @@ pub fn macos_set_theme_color(rgb: u32) {
     }
 }
 
+unsafe extern "C" fn window_size_trampoline(ctx: *mut c_void) {
+    let packed = ctx as usize;
+    let w = (packed >> 32) as u32 as c_int;
+    let h = packed as u32 as c_int;
+    apply_window_logical_size_on_main(w, h);
+}
+
+/// Resize the window's content view to `w`×`h` points, keeping the
+/// top-left corner in place (AppKit frames anchor bottom-left). Hops to
+/// the main queue when called from another thread — the deferred PiP
+/// restore runs on the mpv event thread.
+pub fn macos_set_window_logical_size(w: c_int, h: c_int) {
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    if is_main_thread() {
+        apply_window_logical_size_on_main(w, h);
+    } else {
+        let packed = ((w as u32 as usize) << 32) | (h as u32 as usize);
+        unsafe {
+            dispatch_async_f(
+                dispatch_get_main_queue(),
+                packed as *mut c_void,
+                window_size_trampoline,
+            )
+        };
+    }
+}
+
+fn apply_window_logical_size_on_main(w: c_int, h: c_int) {
+    unsafe {
+        let win = jfn_macos_get_window();
+        if win.is_null() {
+            return;
+        }
+        let frame: objc2_foundation::NSRect = objc2::msg_send![win, frame];
+        let content = objc2_foundation::NSRect {
+            origin: frame.origin,
+            size: objc2_foundation::NSSize {
+                width: f64::from(w),
+                height: f64::from(h),
+            },
+        };
+        let mut target: objc2_foundation::NSRect =
+            objc2::msg_send![win, frameRectForContentRect: content];
+        target.origin.y = frame.origin.y + frame.size.height - target.size.height;
+        let _: () = objc2::msg_send![win, setFrame: target, display: true];
+    }
+}
+
 // =====================================================================
 // IOPMLib idle inhibit. Keeps an assertion alive across calls; level==0
 // releases it. Levels: 0=None, 1=System, 2=Display.
@@ -742,6 +792,11 @@ impl Platform for MacosPlatform {
         macos_toggle_fullscreen();
     }
 
+    fn set_window_logical_size(&self, size: jfn_platform_abi::LogicalSize) -> bool {
+        macos_set_window_logical_size(size.w, size.h);
+        true
+    }
+
     fn begin_transition(&self) {
         macos_begin_transition();
     }
@@ -824,6 +879,30 @@ impl Platform for MacosPlatform {
 
     fn run_blocking(&self, f: Box<dyn FnOnce() + Send>) {
         macos_run_blocking(f);
+    }
+
+    /// Hand the retained mousedown to AppKit's window-drag session. Mouse
+    /// input reaches the web layer through an async OSR round-trip, so by
+    /// the time `windowStartMove` arrives `[NSApp currentEvent]` may be a
+    /// later event (mouseup, momentum scroll, keydown) — the input view
+    /// retains the actual press instead, and the take bails once the
+    /// button is up so a drag never starts after the release. Taking the
+    /// event also forwards a synthetic mouse-up to CEF: the real one goes
+    /// to the drag session and would otherwise leave Blink's left button
+    /// stuck down.
+    fn window_start_move(&self) {
+        unsafe {
+            let win = jfn_macos_get_window();
+            if win.is_null() {
+                return;
+            }
+            let event = input::jfn_input_macos_take_window_drag_event();
+            if event.is_null() {
+                return;
+            }
+            let _: () = objc2::msg_send![win, performWindowDragWithEvent: event];
+            let _: () = objc2::msg_send![event, release];
+        }
     }
 }
 

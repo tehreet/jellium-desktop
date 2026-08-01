@@ -251,11 +251,55 @@ impl Platform for WaylandPlatform {
     }
 
     fn window_start_move(&self) {
+        // The compositor grabs the pointer for the move, so CEF never
+        // sees the trailing button release — forward a synthetic left-up
+        // first so Blink doesn't keep the button stuck down through the
+        // drag.
+        let (mut x, mut y, mut mods) = (0, 0, 0u32);
+        if jfn_input::jfn_input_last_mouse_pos(&mut x, &mut y, &mut mods) != 0 {
+            jfn_input::jfn_input_dispatch_mouse_button(
+                jfn_input::buttons::BTN_LEFT,
+                0,
+                x,
+                y,
+                mods & !jfn_platform_abi::event_flags::EVENTFLAG_LEFT_MOUSE_BUTTON,
+            );
+        }
         crate::root_window::start_move();
     }
 
     fn window_start_resize(&self, edge: c_int) {
         crate::root_window::start_resize(edge as u32);
+    }
+
+    /// The app owns the xdg_toplevel here, so mpv's window properties
+    /// (ontop/window-scale) do nothing — resize the toplevel ourselves.
+    fn pip_changed(&self, active: bool) {
+        if !active {
+            // Restore the title only: the compositor/user owns floating
+            // geometry on Wayland, so the previous size is not re-imposed
+            // (shared core's mpv scale restore is a no-op here — acceptable).
+            crate::root_window::set_pip_title(false);
+            return;
+        }
+        // Leave maximized first so the compositor honors the floating size
+        // (harmless if not maximized; fullscreen exit is already driven by
+        // the shared core via set_fullscreen(false)).
+        crate::root_window::set_maximized(false);
+        crate::root_window::set_pip_title(true);
+        // Width follows the video's display aspect at the configured height.
+        // Without a known video size (e.g. audio-only, or the VO not yet
+        // configured) there is no aspect to match, so keep the title change
+        // and skip the resize — jfn_pip_reapply re-fires this hook once the
+        // observed dimensions arrive. Read the observed cache, never a sync
+        // mpv property (deadlock-prone from the main thread).
+        if let Some((dw, dh)) = jfn_playback::ingest_driver::jfn_playback_video_display_size() {
+            if dh > 0 {
+                let h = jfn_config::pip_height();
+                let w = (dw as f64 * h as f64 / dh as f64).round() as i32;
+                crate::root_window::set_floating_size(w.max(1), h.max(1));
+            }
+        }
     }
 
     fn get_scale(&self) -> f32 {

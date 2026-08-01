@@ -75,6 +75,25 @@ pub fn jfn_playback_window_extent() -> Option<jfn_platform_abi::WindowExtent> {
     state().window_extent()
 }
 
+/// Observed video display size (`dwidth`/`dheight`), or `None` when no
+/// video is loaded or the VO hasn't configured yet. Safe from any thread —
+/// atomic loads, no sync mpv API.
+pub fn jfn_playback_video_display_size() -> Option<(i64, i64)> {
+    state().video_display_size()
+}
+
+/// After the digest updated the cached dims, give PiP a chance to (re)apply
+/// its window size — covers PiP toggled before the VO configured and the
+/// exit-time restore deferred past a file unload. Cheap no-op otherwise.
+fn maybe_reapply_pip(event: &Event) {
+    use crate::ingest::observe_id::{DHEIGHT, DWIDTH};
+    let dims_changed = matches!(event, Event::VideoReconfig)
+        || matches!(event, Event::PropertyChange { id, .. } if *id == DWIDTH || *id == DHEIGHT);
+    if dims_changed {
+        crate::pip::jfn_pip_reapply();
+    }
+}
+
 /// Returns flag bits — see [`INGEST_FLAG_SHUTDOWN`].
 pub fn jfn_playback_ingest_mpv_event_owned(
     event: &Event,
@@ -86,7 +105,9 @@ pub fn jfn_playback_ingest_mpv_event_owned(
         mac: macos_logical,
     };
     let outs = ingest_event_for_ffi(event, state(), &ctx);
-    dispatch(outs)
+    let flags = dispatch(outs);
+    maybe_reapply_pip(event);
+    flags
 }
 
 /// Reconcile the playback window mode from the current window snapshot.
@@ -203,6 +224,10 @@ pub fn jfn_playback_observe_mpv_properties(backend: u8) -> bool {
             c"video-frame-info",
             mpv_format::MPV_FORMAT_NODE,
         ),
+        // Observed (not sync-read) so main-thread consumers (PiP) can read
+        // the video display size without a deadlock-prone mpv_get_property.
+        (DWIDTH, c"dwidth", mpv_format::MPV_FORMAT_INT64),
+        (DHEIGHT, c"dheight", mpv_format::MPV_FORMAT_INT64),
     ];
 
     for &(id, name, fmt) in pairs {
@@ -403,6 +428,7 @@ fn event_loop(handle_addr: usize, stop: std::sync::Arc<AtomicBool>) {
         let ctx = CallerCtx { scale, mac };
         let outs = ingest_event_for_ffi(&event, state(), &ctx);
         let flags = dispatch(outs);
+        maybe_reapply_pip(&event);
         if flags & INGEST_FLAG_SHUTDOWN != 0 {
             invoke_shutdown_handler();
             return;

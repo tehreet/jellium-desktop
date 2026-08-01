@@ -452,6 +452,20 @@ pub trait Platform: Send + Sync {
     fn set_fullscreen(&self, _v: bool) {}
     fn toggle_fullscreen(&self) {}
 
+    /// Mini-player (PiP) mode changed. Backends where mpv owns the window
+    /// (macOS / Windows / X11) need nothing here — the shared code drives
+    /// mpv properties directly; Wayland owns its toplevel and reacts here.
+    fn pip_changed(&self, _active: bool) {}
+
+    /// Resize the window's content to a logical size natively, bypassing
+    /// mpv — its `current-window-scale` can only produce video-aspect
+    /// sizes. Returns `false` when the backend has no native resize path
+    /// (callers fall back to the mpv scale). Safe from any thread;
+    /// backends hop to their UI thread as needed.
+    fn set_window_logical_size(&self, _size: LogicalSize) -> bool {
+        false
+    }
+
     // Window controls for client-side decorations. Default no-ops cover
     // backends without CSD (X11 WMs / macOS / Windows draw their own).
     fn window_minimize(&self) {}

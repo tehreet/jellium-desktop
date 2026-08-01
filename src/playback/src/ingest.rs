@@ -9,7 +9,7 @@
 //! lives in [`IngestState`] so multiple
 //! ingest calls observe the same change-suppression behavior.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 
 use jfn_mpv::{Event, ObserveId, PropertyValue};
 use jfn_platform_abi::{LogicalSize, PhysicalSize, Scale, WindowExtent};
@@ -34,6 +34,8 @@ pub mod observe_id {
     pub const PAUSED_FOR_CACHE: u64 = 13;
     pub const CORE_IDLE: u64 = 14;
     pub const VIDEO_FRAME_INFO: u64 = 15;
+    pub const DWIDTH: u64 = 16;
+    pub const DHEIGHT: u64 = 17;
 }
 
 const MAX_BUFFERED_RANGES: usize = 8;
@@ -86,6 +88,12 @@ pub struct IngestState {
     /// `f64` bit pattern stored as `u64` — `AtomicF64` isn't stable.
     display_scale_bits: AtomicU64,
     display_hz_bits: AtomicU64,
+    /// Observed `dwidth`/`dheight` (video display size after aspect
+    /// correction, before window scaling); `0` while unavailable. Cached so
+    /// main-thread readers (PiP) never issue a sync `mpv_get_property`,
+    /// which can deadlock against the VO on macOS.
+    video_dwidth: AtomicI64,
+    video_dheight: AtomicI64,
 }
 
 impl IngestState {
@@ -110,6 +118,13 @@ impl IngestState {
     }
     pub fn set_display_hz(&self, hz: f64) {
         self.display_hz_bits.store(hz.to_bits(), Ordering::Relaxed);
+    }
+    /// The current video's display size, or `None` when no video is loaded
+    /// or the VO hasn't configured yet.
+    pub fn video_display_size(&self) -> Option<(i64, i64)> {
+        let w = self.video_dwidth.load(Ordering::Relaxed);
+        let h = self.video_dheight.load(Ordering::Relaxed);
+        if w <= 0 || h <= 0 { None } else { Some((w, h)) }
     }
 }
 
@@ -217,6 +232,19 @@ fn digest_property<C: IngestCtx>(
             if let Some(f) = as_flag(value) {
                 state.window_maximized.store(f, Ordering::Relaxed);
             }
+            Vec::new()
+        }
+        DWIDTH => {
+            // Unavailable (video unloaded) arrives as a non-Int value → 0.
+            state
+                .video_dwidth
+                .store(as_int(value).unwrap_or(0), Ordering::Relaxed);
+            Vec::new()
+        }
+        DHEIGHT => {
+            state
+                .video_dheight
+                .store(as_int(value).unwrap_or(0), Ordering::Relaxed);
             Vec::new()
         }
         DISPLAY_SCALE => {
@@ -330,6 +358,14 @@ fn as_flag(v: &PropertyValue) -> Option<bool> {
 fn as_double(v: &PropertyValue) -> Option<f64> {
     if let PropertyValue::Double(d) = v {
         Some(*d)
+    } else {
+        None
+    }
+}
+
+fn as_int(v: &PropertyValue) -> Option<i64> {
+    if let PropertyValue::Int(i) = v {
+        Some(*i)
     } else {
         None
     }

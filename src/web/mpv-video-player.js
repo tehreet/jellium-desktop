@@ -18,6 +18,49 @@
         return mediaStreams.find(s => s.Index === index) || null;
     }
 
+    function formatPipTime(ms) {
+        const total = Math.max(0, Math.round(ms / 1000));
+        const h = Math.floor(total / 3600);
+        const m = Math.floor((total % 3600) / 60);
+        const s = String(total % 60).padStart(2, '0');
+        return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+    }
+
+    // Inline glyphs for the PiP hover overlay (Apple TV aesthetic).
+    const PIP_ICONS = {
+        close: '<svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z"/></svg>',
+        restore: '<svg viewBox="0 0 24 24"><path d="M19 19H5V5h9V3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-9h-2v9z"/><path d="M21 3h-6l2.3 2.3-4.6 4.6 1.4 1.4 4.6-4.6L21 9z"/></svg>',
+        play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',
+        pause: '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>',
+        back10: '<svg viewBox="0 0 24 24"><path d="M12 5V1L7 6l5 5V7c3.3 0 6 2.7 6 6s-2.7 6-6 6-6-2.7-6-6H4c0 4.4 3.6 8 8 8s8-3.6 8-8-3.6-8-8-8z"/><text x="12" y="16" text-anchor="middle" font-size="7.5" font-weight="bold" stroke="none">10</text></svg>',
+        fwd10: '<svg viewBox="0 0 24 24"><path d="M12 5V1l5 5-5 5V7c-3.3 0-6 2.7-6 6s2.7 6 6 6 6-2.7 6-6h2c0 4.4-3.6 8-8 8s-8-3.6-8-8 3.6-8 8-8z"/><text x="12" y="16" text-anchor="middle" font-size="7.5" font-weight="bold" stroke="none">10</text></svg>'
+    };
+
+    const PIP_STYLE = `
+        html.jfn-pip .videoOsdBottom,
+        html.jfn-pip .osdHeader,
+        html.jfn-pip .skinHeader,
+        html.jfn-pip .upNextContainer,
+        html.jfn-pip .dialogContainer,
+        html.jfn-pip .dialogBackdrop { display: none !important; }
+        html.jfn-pip, html.jfn-pip body { cursor: default !important; }
+        .jfnPipOverlay { position: fixed; inset: 0; z-index: 3000; opacity: 0; transition: opacity .25s ease; pointer-events: none; user-select: none; -webkit-user-select: none; }
+        .jfnPipOverlay.jfnPipVisible { opacity: 1; }
+        .jfnPipOverlay.jfnPipVisible .jfnPipBtn,
+        .jfnPipOverlay.jfnPipVisible .jfnPipTrack { pointer-events: auto; }
+        .jfnPipBtn { display: flex; align-items: center; justify-content: center; border: 0; padding: 0; border-radius: 50%; background: rgba(0,0,0,.5); color: #fff; cursor: pointer; pointer-events: none; transition: background .15s ease, transform .15s ease; }
+        .jfnPipBtn:hover { background: rgba(0,0,0,.7); }
+        .jfnPipBtn:active { transform: scale(.92); }
+        .jfnPipBtn svg { width: 55%; height: 55%; fill: currentColor; }
+        .jfnPipClose { position: absolute; top: 10px; left: 10px; width: 32px; height: 32px; }
+        .jfnPipRestore { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; }
+        .jfnPipCenter { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 18px; }
+        .jfnPipCenter .jfnPipBtn { width: 42px; height: 42px; }
+        .jfnPipCenter .jfnPipPlayPause { width: 54px; height: 54px; }
+        .jfnPipScrub { position: absolute; left: 12px; right: 12px; bottom: 10px; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: rgba(0,0,0,.5); color: #fff; font-size: 11px; font-variant-numeric: tabular-nums; pointer-events: none; }
+        .jfnPipTrack { position: relative; flex: 1; height: 4px; border-radius: 2px; background: rgba(255,255,255,.3); cursor: pointer; }
+        .jfnPipFill { position: absolute; top: 0; left: 0; bottom: 0; width: 0%; border-radius: 2px; background: #fff; }`;
+
     class mpvVideoPlayer extends window.MpvPlayerBase {
         constructor(args) {
             super(args);
@@ -48,6 +91,12 @@
             this._timeUpdated = false;
             this._currentPlayOptions = undefined;
             this._endedPending = false;
+            this._pipEnabled = false;
+            this._pipOverlay = undefined;
+            this._pipEls = undefined;
+            this._pipHandlers = undefined;
+            this._pipHideTimer = undefined;
+            this._pipDragged = false;
 
             // Support jellyfin-web v10.10.7
             this._currentAspectRatio = undefined;
@@ -77,6 +126,7 @@
                 this._seeking = false;
                 this._currentTime = time;
                 this.events.trigger(this, 'timeupdate');
+                if (this._pipOverlay) this._pipUpdateProgress();
             };
 
             this.handlers.onEnded = () => {
@@ -226,6 +276,10 @@
         }
 
         stop(destroyPlayer) {
+            // Exit PiP before the (async) mpv stop unloads the file: the
+            // native window-size restore needs dwidth/dheight to still be
+            // valid, and mpv services queued requests in order.
+            if (this._pipEnabled) this.setPictureInPictureEnabled(false);
             if (!destroyPlayer && this._videoDialog && this._currentPlayOptions?.backdropUrl) {
                 const dlg = this._videoDialog;
                 const url = this._currentPlayOptions.backdropUrl;
@@ -243,6 +297,8 @@
         }
 
         removeMediaDialog() {
+            // PiP exit must precede the stop — see stop() above.
+            if (this._pipEnabled) this.setPictureInPictureEnabled(false);
             window.api.player.stop();
             if (window.jmpNative) window.jmpNative.playerOsdActive(false);
             window.api.player.setVideoRectangle(-1, 0, 0, 0);
@@ -312,7 +368,7 @@
         }
         canPlayItem(item) { return this.canPlayMediaType(item.MediaType); }
         supportsPlayMethod() { return true; }
-        static getSupportedFeatures() { return ['PlaybackRate', 'SetAspectRatio']; }
+        static getSupportedFeatures() { return ['PlaybackRate', 'SetAspectRatio', 'PictureInPicture']; }
         supports(feature) { return mpvVideoPlayer.getSupportedFeatures().includes(feature); }
         isFullscreen() { return window._isFullscreen === true; }
         toggleFullscreen() {
@@ -325,14 +381,198 @@
         }
 
         canSetAudioStreamIndex() { return !this._forceServerReload; }
-        setPictureInPictureEnabled() {}
-        isPictureInPictureEnabled() { return false; }
+        setPictureInPictureEnabled(enabled) {
+            enabled = !!enabled;
+            if (enabled === this._pipEnabled) return;
+            this._pipEnabled = enabled;
+            if (window.jmpNative && window.jmpNative.pipSet) window.jmpNative.pipSet(enabled);
+            if (enabled) {
+                this._pipOverlayCreate();
+            } else {
+                this._pipOverlayDestroy();
+            }
+        }
+
+        // ---- PiP hover overlay (Apple TV-style minimal chrome) ----
+        // Created on PiP entry, torn down by _pipOverlayDestroy() from the
+        // single exit path: setPictureInPictureEnabled(false), which every
+        // PiP unwind (stop, removeMediaDialog, restore button, native)
+        // already funnels through.
+
+        _pipOverlayCreate() {
+            if (this._pipOverlay) return;
+            if (!document.getElementById('jfnPipStyle')) {
+                const style = document.createElement('style');
+                style.id = 'jfnPipStyle';
+                style.textContent = PIP_STYLE;
+                document.head.appendChild(style);
+            }
+            document.documentElement.classList.add('jfn-pip');
+
+            const overlay = document.createElement('div');
+            overlay.classList.add('jfnPipOverlay');
+            overlay.innerHTML = `
+                <button class="jfnPipBtn jfnPipClose" title="Stop">${PIP_ICONS.close}</button>
+                <button class="jfnPipBtn jfnPipRestore" title="Exit picture in picture">${PIP_ICONS.restore}</button>
+                <div class="jfnPipCenter">
+                    <button class="jfnPipBtn jfnPipBack10" title="Back 10 seconds">${PIP_ICONS.back10}</button>
+                    <button class="jfnPipBtn jfnPipPlayPause" title="Play/Pause"></button>
+                    <button class="jfnPipBtn jfnPipFwd10" title="Forward 10 seconds">${PIP_ICONS.fwd10}</button>
+                </div>
+                <div class="jfnPipScrub">
+                    <span class="jfnPipElapsed">0:00</span>
+                    <div class="jfnPipTrack"><div class="jfnPipFill"></div></div>
+                    <span class="jfnPipRemaining">-0:00</span>
+                </div>`;
+            document.body.appendChild(overlay);
+            this._pipOverlay = overlay;
+            this._pipEls = {
+                playPause: overlay.querySelector('.jfnPipPlayPause'),
+                track: overlay.querySelector('.jfnPipTrack'),
+                fill: overlay.querySelector('.jfnPipFill'),
+                elapsed: overlay.querySelector('.jfnPipElapsed'),
+                remaining: overlay.querySelector('.jfnPipRemaining')
+            };
+
+            overlay.querySelector('.jfnPipClose').addEventListener('click', () => {
+                // Stop cleanly through playbackManager (equivalent to OSD
+                // stop); stop() unwinds PiP before mpv unloads.
+                if (this.playbackManager?.stop) this.playbackManager.stop();
+                else this.stop(false);
+            });
+            overlay.querySelector('.jfnPipRestore').addEventListener('click', () => {
+                this.setPictureInPictureEnabled(false);
+            });
+            overlay.querySelector('.jfnPipBack10').addEventListener('click', () => this._pipSeekBy(-10000));
+            overlay.querySelector('.jfnPipFwd10').addEventListener('click', () => this._pipSeekBy(10000));
+            this._pipEls.playPause.addEventListener('click', () => {
+                // Through playbackManager (default = current, possibly
+                // SyncPlay-wrapped, player) so group state stays consistent.
+                if (this.playbackManager?.playPause) this.playbackManager.playPause();
+                else if (this.paused()) this.unpause();
+                else this.pause();
+            });
+            this._pipEls.track.addEventListener('click', (e) => {
+                const dur = this.duration();
+                if (!dur) return;
+                const rect = this._pipEls.track.getBoundingClientRect();
+                const frac = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+                this._pipSeekTo(Math.round(frac * dur));
+            });
+
+            const h = this._pipHandlers = {
+                onMouseMove: () => this._pipShowOverlay(),
+                onMouseOut: (e) => {
+                    if (!e.relatedTarget) this._pipHideOverlay();
+                },
+                onMouseDown: (e) => {
+                    // A native drag hands the mouse session to the OS, so the
+                    // trailing mouseup/click may never reach the page — clear
+                    // any stale latch before it can swallow this press's click.
+                    this._pipDragged = false;
+                    // Drag-anywhere: any non-control left press moves the window.
+                    if (e.button !== 0) return;
+                    if (e.target.closest?.('.jfnPipBtn, .jfnPipTrack')) return;
+                    e.preventDefault();
+                    this._pipDragged = true;
+                    if (window.jmpNative && window.jmpNative.windowStartMove) window.jmpNative.windowStartMove();
+                },
+                onClick: (e) => {
+                    // Swallow the click that trails an interactive move so it
+                    // doesn't reach jellyfin-web's click-to-pause handling.
+                    if (!this._pipDragged) return;
+                    this._pipDragged = false;
+                    e.preventDefault();
+                    e.stopPropagation();
+                },
+                onPauseState: () => this._pipUpdatePlayPause()
+            };
+            document.addEventListener('mousemove', h.onMouseMove);
+            document.addEventListener('mouseout', h.onMouseOut);
+            document.addEventListener('mousedown', h.onMouseDown, true);
+            document.addEventListener('click', h.onClick, true);
+            this.events.on(this, 'pause', h.onPauseState);
+            this.events.on(this, 'unpause', h.onPauseState);
+            this.events.on(this, 'playing', h.onPauseState);
+
+            this._pipUpdatePlayPause();
+            this._pipUpdateProgress();
+            this._pipShowOverlay();
+        }
+
+        _pipOverlayDestroy() {
+            const overlay = this._pipOverlay;
+            if (!overlay) return;
+            this._pipOverlay = undefined;
+            this._pipEls = undefined;
+            if (this._pipHideTimer) {
+                clearTimeout(this._pipHideTimer);
+                this._pipHideTimer = undefined;
+            }
+            const h = this._pipHandlers;
+            if (h) {
+                document.removeEventListener('mousemove', h.onMouseMove);
+                document.removeEventListener('mouseout', h.onMouseOut);
+                document.removeEventListener('mousedown', h.onMouseDown, true);
+                document.removeEventListener('click', h.onClick, true);
+                this.events.off(this, 'pause', h.onPauseState);
+                this.events.off(this, 'unpause', h.onPauseState);
+                this.events.off(this, 'playing', h.onPauseState);
+                this._pipHandlers = undefined;
+            }
+            this._pipDragged = false;
+            document.documentElement.classList.remove('jfn-pip');
+            overlay.remove();
+        }
+
+        _pipShowOverlay() {
+            if (!this._pipOverlay) return;
+            this._pipOverlay.classList.add('jfnPipVisible');
+            if (this._pipHideTimer) clearTimeout(this._pipHideTimer);
+            this._pipHideTimer = setTimeout(() => this._pipHideOverlay(), 2000);
+        }
+
+        _pipHideOverlay() {
+            if (this._pipHideTimer) {
+                clearTimeout(this._pipHideTimer);
+                this._pipHideTimer = undefined;
+            }
+            if (this._pipOverlay) this._pipOverlay.classList.remove('jfnPipVisible');
+        }
+
+        _pipSeekBy(deltaMs) {
+            const dur = this.duration();
+            let t = (this.currentTime() || 0) + deltaMs;
+            t = Math.max(0, dur ? Math.min(t, dur) : t);
+            this._pipSeekTo(t);
+        }
+
+        _pipSeekTo(ms) {
+            if (this.playbackManager?.seekMs) this.playbackManager.seekMs(ms);
+            else this.currentTime(ms);
+        }
+
+        _pipUpdatePlayPause() {
+            if (!this._pipEls) return;
+            this._pipEls.playPause.innerHTML = this.paused() ? PIP_ICONS.play : PIP_ICONS.pause;
+        }
+
+        _pipUpdateProgress() {
+            const els = this._pipEls;
+            if (!els) return;
+            const dur = this.duration() || 0;
+            const t = this.currentTime() || 0;
+            els.fill.style.width = dur ? `${Math.min(100, (t / dur) * 100)}%` : '0%';
+            els.elapsed.textContent = formatPipTime(t);
+            els.remaining.textContent = '-' + formatPipTime(Math.max(0, dur - t));
+        }
+        isPictureInPictureEnabled() { return this._pipEnabled; }
         isAirPlayEnabled() { return false; }
         setAirPlayEnabled() {}
         setBrightness() {}
         getBrightness() { return 100; }
 
-        togglePictureInPicture() {}
+        togglePictureInPicture() { this.setPictureInPictureEnabled(!this._pipEnabled); }
         toggleAirPlay() {}
         getStats() { return Promise.resolve({ categories: [] }); }
         getSupportedAspectRatios() {
