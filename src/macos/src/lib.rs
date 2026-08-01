@@ -900,10 +900,67 @@ impl Platform for MacosPlatform {
             if event.is_null() {
                 return;
             }
-            let _: () = objc2::msg_send![win, performWindowDragWithEvent: event];
             let _: () = objc2::msg_send![event, release];
+            // A manual tracking loop, NOT performWindowDragWithEvent: the
+            // AppKit drag session carries title-bar gesture semantics — it
+            // watches for a second click and zooms (maximizes) the window on
+            // double-click, which is exactly what the PiP double-click-to-
+            // pause must not trigger. Moving the frame by hand has no gesture
+            // interpretation, and the swallowed drag/up events never reach
+            // the web layer.
+            macos_manual_window_drag(win);
         }
     }
+}
+
+/// Classic mouse-tracking loop: follow left-mouse-dragged events with
+/// `setFrameOrigin:` until the button releases. Runs on the main thread
+/// (blocking it exactly like AppKit's own drag session would).
+unsafe fn macos_manual_window_drag(win: *mut objc2::runtime::AnyObject) {
+    use objc2::runtime::AnyClass;
+    unsafe {
+        let ns_event = AnyClass::get(c"NSEvent").expect("NSEvent class");
+        let pressed: u64 = objc2::msg_send![ns_event, pressedMouseButtons];
+        if pressed & 1 == 0 {
+            return;
+        }
+        let ns_date = AnyClass::get(c"NSDate").expect("NSDate class");
+        let distant_future: *mut objc2::runtime::AnyObject =
+            objc2::msg_send![ns_date, distantFuture];
+
+        let start_mouse: objc2_foundation::NSPoint = objc2::msg_send![ns_event, mouseLocation];
+        let start_frame: objc2_foundation::NSRect = objc2::msg_send![win, frame];
+
+        // NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged.
+        const MASK: u64 = (1 << 2) | (1 << 6);
+        const TYPE_LEFT_MOUSE_UP: u64 = 2;
+        loop {
+            let event: *mut objc2::runtime::AnyObject = objc2::msg_send![
+                win,
+                nextEventMatchingMask: MASK,
+                untilDate: distant_future,
+                inMode: NSEventTrackingRunLoopMode,
+                dequeue: true,
+            ];
+            if event.is_null() {
+                return;
+            }
+            let ty: u64 = objc2::msg_send![event, type];
+            if ty == TYPE_LEFT_MOUSE_UP {
+                return;
+            }
+            let now: objc2_foundation::NSPoint = objc2::msg_send![ns_event, mouseLocation];
+            let origin = objc2_foundation::NSPoint {
+                x: start_frame.origin.x + (now.x - start_mouse.x),
+                y: start_frame.origin.y + (now.y - start_mouse.y),
+            };
+            let _: () = objc2::msg_send![win, setFrameOrigin: origin];
+        }
+    }
+}
+
+unsafe extern "C" {
+    static NSEventTrackingRunLoopMode: *mut objc2::runtime::AnyObject;
 }
 
 pub fn make_macos_platform() -> Box<dyn Platform> {

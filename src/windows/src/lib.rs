@@ -390,6 +390,48 @@ impl Platform for WindowsPlatform {
         win_restack(ordered.as_ptr(), ordered.len());
     }
 
+    fn window_start_move(&self) {
+        input::jfn_input_windows_start_window_move();
+    }
+
+    fn set_window_logical_size(&self, size: jfn_platform_abi::LogicalSize) -> bool {
+        use windows::Win32::Foundation::{HWND, RECT};
+        use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GWL_STYLE, GetWindowLongPtrW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+            SetWindowPos, WINDOW_EX_STYLE, WINDOW_STYLE,
+        };
+
+        let raw = jfn_win_get_hwnd();
+        if raw.is_null() || size.w <= 0 || size.h <= 0 {
+            return false;
+        }
+        let hwnd = HWND(raw);
+        unsafe {
+            let dpi = GetDpiForWindow(hwnd);
+            let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+            let mut rect = RECT {
+                left: 0,
+                top: 0,
+                right: (size.w as f32 * scale).round() as i32,
+                bottom: (size.h as f32 * scale).round() as i32,
+            };
+            let style = WINDOW_STYLE(GetWindowLongPtrW(hwnd, GWL_STYLE) as u32);
+            let exstyle = WINDOW_EX_STYLE(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32);
+            let _ = AdjustWindowRectExForDpi(&mut rect, style, false, exstyle, dpi.max(96));
+            SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+            .is_ok()
+        }
+    }
+
     fn dropdown_backend(&self) -> &'static dyn jfn_platform_abi::DropdownBackend {
         &dropdown::CompositorDropdown
     }

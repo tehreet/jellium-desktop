@@ -96,7 +96,6 @@
             this._pipEls = undefined;
             this._pipHandlers = undefined;
             this._pipHideTimer = undefined;
-            this._pipDragged = false;
 
             // Support jellyfin-web v10.10.7
             this._currentAspectRatio = undefined;
@@ -465,23 +464,49 @@
                 onMouseOut: (e) => {
                     if (!e.relatedTarget) this._pipHideOverlay();
                 },
+                isControl: (e) => !!e.target.closest?.('.jfnPipBtn, .jfnPipTrack'),
+                lastDown: 0,
+                lastX: 0,
+                lastY: 0,
                 onMouseDown: (e) => {
-                    // A native drag hands the mouse session to the OS, so the
-                    // trailing mouseup/click may never reach the page — clear
-                    // any stale latch before it can swallow this press's click.
-                    this._pipDragged = false;
-                    // Drag-anywhere: any non-control left press moves the window.
                     if (e.button !== 0) return;
-                    if (e.target.closest?.('.jfnPipBtn, .jfnPipTrack')) return;
+                    if (h.isControl(e)) return;
                     e.preventDefault();
-                    this._pipDragged = true;
+                    e.stopPropagation();
+                    // Double-press detection by timing, like native-shim's:
+                    // the native input path doesn't deliver DOM click counts,
+                    // so a real mouse never produces detail=2 / dblclick here.
+                    const now = Date.now();
+                    const dx = e.clientX - h.lastX;
+                    const dy = e.clientY - h.lastY;
+                    if ((now - h.lastDown) < 500 && (dx * dx + dy * dy) < 25) {
+                        h.lastDown = 0;
+                        if (this.playbackManager?.playPause) this.playbackManager.playPause();
+                        else if (this.paused()) this.unpause();
+                        else this.pause();
+                        return; // second press: pause, not a window move
+                    }
+                    h.lastDown = now;
+                    h.lastX = e.clientX;
+                    h.lastY = e.clientY;
+                    // Drag-anywhere: any non-control left press moves the window.
                     if (window.jmpNative && window.jmpNative.windowStartMove) window.jmpNative.windowStartMove();
                 },
-                onClick: (e) => {
-                    // Swallow the click that trails an interactive move so it
-                    // doesn't reach jellyfin-web's click-to-pause handling.
-                    if (!this._pipDragged) return;
-                    this._pipDragged = false;
+                // jellyfin-web's video OSD toggles play/pause on POINTERUP (not
+                // click), so every background press/release/click is fenced off
+                // from the page here; pausing is only the center button and
+                // double-click. Controls keep normal click flow. pointerdown
+                // must not be preventDefault-ed or its compatibility mousedown
+                // (the drag trigger above) is cancelled.
+                onSwallow: (e) => {
+                    if (h.isControl(e)) return;
+                    if (e.type !== 'pointerdown') e.preventDefault();
+                    e.stopPropagation();
+                },
+                onDblClick: (e) => {
+                    // Pause is driven by the timing detector in onMouseDown;
+                    // any synthesized dblclick is only fenced off from the page.
+                    if (h.isControl(e)) return;
                     e.preventDefault();
                     e.stopPropagation();
                 },
@@ -490,7 +515,10 @@
             document.addEventListener('mousemove', h.onMouseMove);
             document.addEventListener('mouseout', h.onMouseOut);
             document.addEventListener('mousedown', h.onMouseDown, true);
-            document.addEventListener('click', h.onClick, true);
+            for (const t of ['pointerdown', 'pointerup', 'mouseup', 'click']) {
+                document.addEventListener(t, h.onSwallow, true);
+            }
+            document.addEventListener('dblclick', h.onDblClick, true);
             this.events.on(this, 'pause', h.onPauseState);
             this.events.on(this, 'unpause', h.onPauseState);
             this.events.on(this, 'playing', h.onPauseState);
@@ -514,13 +542,15 @@
                 document.removeEventListener('mousemove', h.onMouseMove);
                 document.removeEventListener('mouseout', h.onMouseOut);
                 document.removeEventListener('mousedown', h.onMouseDown, true);
-                document.removeEventListener('click', h.onClick, true);
+                for (const t of ['pointerdown', 'pointerup', 'mouseup', 'click']) {
+                    document.removeEventListener(t, h.onSwallow, true);
+                }
+                document.removeEventListener('dblclick', h.onDblClick, true);
                 this.events.off(this, 'pause', h.onPauseState);
                 this.events.off(this, 'unpause', h.onPauseState);
                 this.events.off(this, 'playing', h.onPauseState);
                 this._pipHandlers = undefined;
             }
-            this._pipDragged = false;
             document.documentElement.classList.remove('jfn-pip');
             overlay.remove();
         }

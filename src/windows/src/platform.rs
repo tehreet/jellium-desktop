@@ -12,19 +12,24 @@ use parking_lot::Mutex;
 use std::ffi::{c_int, c_void};
 use std::thread::JoinHandle;
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    MonitorFromWindow,
 };
 use windows::Win32::UI::Controls::MARGINS;
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    GetDpiForMonitor, GetDpiForSystem, GetDpiForWindow, MDT_EFFECTIVE_DPI,
+    SetProcessDpiAwarenessContext,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CWPRETSTRUCT, CallNextHookEx, GWL_STYLE, GetWindowLongPtrW, GetWindowRect,
     GetWindowThreadProcessId, HHOOK, IsIconic, IsZoomed, SIZE_MINIMIZED, SPI_GETWORKAREA,
     SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowsHookExW,
-    SystemParametersInfoW, UnhookWindowsHookEx, WH_CALLWNDPROCRET, WM_CLOSE, WM_SIZE, WS_CAPTION,
-    WS_THICKFRAME,
+    SystemParametersInfoW, UnhookWindowsHookEx, WH_CALLWNDPROCRET, WM_CLOSE, WM_DPICHANGED,
+    WM_SIZE, WS_CAPTION, WS_THICKFRAME,
 };
 
 use jfn_mpv::api::{
@@ -117,9 +122,17 @@ pub fn win_get_scale() -> f32 {
     if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 }
 }
 
-// Per-monitor DPI (GetDpiForMonitor) lives in Shcore.dll which isn't
-// currently linked; fall back to system DPI and ignore (x, y).
-pub fn win_get_display_scale(_x: c_int, _y: c_int) -> f32 {
+/// Per-monitor DPI of the monitor containing (x, y) — used to resolve
+/// saved geometry on the monitor it was saved on.
+pub fn win_get_display_scale(x: c_int, y: c_int) -> f32 {
+    let mon = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) };
+    let (mut dx, mut dy) = (0u32, 0u32);
+    if !mon.is_invalid()
+        && unsafe { GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) }.is_ok()
+        && dx > 0
+    {
+        return dx as f32 / 96.0;
+    }
     let dpi = unsafe { GetDpiForSystem() };
     if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 }
 }
@@ -272,8 +285,19 @@ unsafe extern "system" fn mpv_wndproc_hook(n_code: c_int, wp: WPARAM, lp: LPARAM
                 if pw > 0 && ph > 0 {
                     jfn_input_windows_resize_to_parent(pw, ph);
 
-                    let cached = STATE.lock().cached_scale;
-                    let scale = if cached > 0.0 { cached } else { 1.0 };
+                    // Live DPI, not cached_scale: on a monitor hop mpv's
+                    // display-hidpi-scale property lands asynchronously well
+                    // after this WM_SIZE, and the stale scale would mis-derive
+                    // the logical size for a frame (or worse).
+                    let dpi = unsafe { GetDpiForWindow(msg.hwnd) };
+                    let scale = if dpi > 0 {
+                        let s = dpi as f32 / 96.0;
+                        STATE.lock().cached_scale = s;
+                        s
+                    } else {
+                        let cached = STATE.lock().cached_scale;
+                        if cached > 0.0 { cached } else { 1.0 }
+                    };
                     let lw = (pw as f32 / scale) as c_int;
                     let lh = (ph as f32 / scale) as c_int;
 
@@ -324,6 +348,19 @@ unsafe extern "system" fn mpv_wndproc_hook(n_code: c_int, wp: WPARAM, lp: LPARAM
                         fs_changed || recovering_from_minimize,
                     );
                 }
+            } else if msg.message == WM_DPICHANGED {
+                // Observation only (a WH_CALLWNDPROCRET hook can't consume) —
+                // mpv's own handler resizes to the suggested rect, and the
+                // WM_SIZE arm above re-derives sizes with the new DPI. Refresh
+                // the cached scale for pre-WM_SIZE readers and re-derive the
+                // DPI-dependent mini-player window scale.
+                let dpi = (msg.wParam.0 & 0xFFFF) as u32;
+                if dpi > 0 {
+                    STATE.lock().cached_scale = dpi as f32 / 96.0;
+                }
+                if jfn_playback::pip::jfn_pip_active() {
+                    jfn_playback::pip::jfn_pip_reapply();
+                }
             } else if msg.message == WM_CLOSE {
                 jfn_shutdown_initiate();
             }
@@ -339,7 +376,15 @@ unsafe extern "system" fn mpv_wndproc_hook(n_code: c_int, wp: WPARAM, lp: LPARAM
 // =====================================================================
 
 pub fn win_early_init() {
-    // Nothing needed on Windows before mpv starts.
+    // Per-monitor-v2 DPI awareness, before any window or CEF init. Without
+    // it Windows DPI-virtualizes the process: every DPI query reads 96,
+    // WM_DPICHANGED is never delivered, and a mixed-DPI monitor hop just
+    // bitmap-stretches the window.
+    unsafe {
+        if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).is_err() {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE);
+        }
+    }
 }
 
 pub fn win_init(_mpv: *mut c_void) -> bool {

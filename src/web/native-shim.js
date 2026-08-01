@@ -30,6 +30,10 @@
             // left button only and only if clicked on main content (not header,
             // or controls)
             if (e.button !== 0 || !e.target.classList.contains("mainAnimatedPage")) return;
+            // Mini-player: double-click is pause (mpv-video-player.js) — a
+            // fullscreen toggle here would zoom the PiP window. This runs
+            // capture-first at page scope, so it must stand down itself.
+            if (document.documentElement.classList.contains('jfn-pip')) return;
             const now = Date.now();
             const dx = e.clientX - lastX;
             const dy = e.clientY - lastY;

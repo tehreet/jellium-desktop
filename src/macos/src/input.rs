@@ -383,13 +383,29 @@ define_class!(
         #[unsafe(method(isOpaque))]
         fn is_opaque(&self) -> Bool { Bool::NO }
 
+        // Non-opaque views default to YES, and mpv marks its borderless (PiP)
+        // window movable-by-background — the combination lets NSWindow itself
+        // treat the whole PiP surface as a title bar: native background drag
+        // plus double-click-to-zoom, all upstream of this view and the web
+        // layer. Window movement is driven explicitly (windowStartMove), so
+        // AppKit's implicit path stays off.
+        #[unsafe(method(mouseDownCanMoveWindow))]
+        fn mouse_down_can_move_window(&self) -> Bool { Bool::NO }
+
         #[unsafe(method(hitTest:))]
         fn hit_test(&self, point_in_super: NSPoint) -> *mut AnyObject {
             // Makes the title-bar overlay strip click-through so AppKit's frame view receives the
             // clicks and natively handles window-drag and double-click-to-zoom.
+            //
+            // Not in PiP: mpv's window keeps .titled (transparent) even when
+            // borderless, so the strip would swallow the mini-player's
+            // close/restore buttons, which sit inside that band.
             unsafe {
                 let window: *mut AnyObject = msg_send![self, window];
-                if !window.is_null() && point_is_in_titlebar(window, point_in_super) {
+                if !window.is_null()
+                    && !jfn_playback::pip::jfn_pip_active()
+                    && point_is_in_titlebar(window, point_in_super)
+                {
                     return std::ptr::null_mut();
                 }
                 msg_send![super(self), hitTest: point_in_super]
