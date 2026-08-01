@@ -55,6 +55,18 @@ jobs:
         with:
           platform: ${{ github.workflow }}-${{ matrix.arch }}
 
+      - name: Cache cargo target
+        uses: actions/cache@v6
+        with:
+          path: |
+            build/cargo-target
+            build/mpv-build
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ github.workflow }}-${{ matrix.arch }}-${{ hashFiles('src/Cargo.lock') }}
+          restore-keys: cargo-${{ github.workflow }}-${{ matrix.arch }}-
+
       - name: Build app bundle
         run: cargo xtask install --prefix build/output
 

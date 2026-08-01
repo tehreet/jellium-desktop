@@ -44,6 +44,29 @@ jobs:
         with:
           platform: ${{ github.workflow }}-${{ matrix.arch }}
 
+      - name: Determine mpv submodule revision
+        id: mpvrev
+        shell: bash
+        run: echo "rev=$(git -C third_party/mpv rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache built mpv
+        id: mpv-cache
+        uses: actions/cache@v6
+        with:
+          path: third_party/mpv-install
+          key: mpv-${{ matrix.platform }}-${{ steps.mpvrev.outputs.rev }}
+
+      - name: Cache cargo target
+        uses: actions/cache@v6
+        with:
+          path: |
+            build/cargo-target
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ github.workflow }}-${{ matrix.arch }}-${{ hashFiles('src/Cargo.lock') }}
+          restore-keys: cargo-${{ github.workflow }}-${{ matrix.arch }}-
+
       - name: Setup MSYS2
         uses: msys2/setup-msys2@v2
         with:
@@ -63,6 +86,7 @@ jobs:
             ${{ matrix.pkg_prefix }}-llvm
 
       - name: Build mpv from source
+        if: steps.mpv-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           dev\windows\build_mpv_source.ps1 -Arch ${{ matrix.arch }} -Force
