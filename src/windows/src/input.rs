@@ -310,7 +310,7 @@ unsafe extern "system" fn input_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
                     return LRESULT(HTTRANSPARENT as i32 as isize);
                 }
             }
-            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+            return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
         }
 
         WM_APP_START_MOVE => {
@@ -329,7 +329,7 @@ unsafe extern "system" fn input_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
                     );
                 }
             }
-            LRESULT(0)
+            return LRESULT(0);
         }
 
         WM_SETCURSOR if u32::from(loword_u32(lp.0 as u32)) == HTCLIENT => {
