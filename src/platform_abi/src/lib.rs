@@ -696,6 +696,7 @@ pub trait BrowserBridge: Send + Sync {
     fn send_mouse_wheel(&self, x: c_int, y: c_int, modifiers: u32, delta_x: c_int, delta_y: c_int);
     fn set_focus(&self, focus: bool);
     fn navigate_history(&self, forward: bool);
+    fn toggle_requests(&self);
     fn undo(&self);
     fn redo(&self);
     fn cut(&self);

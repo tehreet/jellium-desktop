@@ -176,6 +176,10 @@ pub fn jfn_input_dispatch_key_full(
                 }
                 return;
             }
+            3 => {
+                with_bridge(|b| b.toggle_requests());
+                return;
+            }
             _ => {}
         }
     }

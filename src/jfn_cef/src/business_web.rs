@@ -99,6 +99,11 @@ pub unsafe fn jfn_web_exec_js(js_utf8: *const c_char) {
     inner.exec_js(&js);
 }
 
+/// The main web layer's `Arc<Inner>`, or `None` before init / after close.
+pub(crate) fn main_layer_arc() -> Option<Arc<Inner>> {
+    INSTANCE.lock().as_ref().map(|s| Arc::clone(&s.layer))
+}
+
 fn install_handlers(layer: *mut JfnCefLayer, inner_for_created: Arc<Inner>) {
     let l = unsafe { &*layer };
 
@@ -276,6 +281,12 @@ fn with_args(args: Option<&ListValue>, f: impl FnOnce(&ListValue)) -> bool {
 
 fn handle_message(message: BrowserMessage) -> bool {
     let args = message.args();
+
+    // Handled before the mpv guard below — the toggle must work pre-mpv-boot.
+    if message.name() == "seerrToggle" {
+        crate::business_seerr::jfn_seerr_toggle();
+        return true;
+    }
 
     // mpv handle not yet initialised — return false so CEF treats the message as unhandled.
     if jfn_mpv_handle_get().is_null() {

@@ -8,9 +8,11 @@ pub fn get(name: &str) -> Option<&'static str> {
         "mpv-audio-player.js" => include_str!("../../web/mpv-audio-player.js"),
         "input-plugin.js" => include_str!("../../web/input-plugin.js"),
         "client-settings.js" => include_str!("../../web/client-settings.js"),
+        "requests-button.js" => include_str!("../../web/requests-button.js"),
         "context-menu.js" => include_str!("../../web/context-menu.js"),
         "csd.js" => include_str!("../../web/csd.js"),
         "select-menu.js" => include_str!("../../web/select-menu.js"),
+        "seerr-shim.js" => include_str!("../../web/seerr-shim.js"),
         _ => return None,
     })
 }

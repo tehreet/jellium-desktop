@@ -17,15 +17,27 @@ pub enum HotkeyAction {
     None = 0,
     Shutdown = 1,
     ToggleFullscreen = 2,
+    ToggleRequests = 3,
 }
 
 // Stable Windows VK codes (also what CefKeyEvent.windows_key_code carries).
 const VK_F: i32 = 0x46;
+const VK_R: i32 = 0x52;
 const VK_F4: i32 = 0x73;
 const VK_F11: i32 = 0x7A;
 
-// Mirror of CEF's EVENTFLAG_ALT_DOWN (include/internal/cef_types.h).
+// Mirrors of CEF's EVENTFLAG_SHIFT_DOWN / EVENTFLAG_ALT_DOWN
+// (include/internal/cef_types.h).
+const EVENTFLAG_SHIFT_DOWN: u32 = 1 << 1;
 const EVENTFLAG_ALT_DOWN: u32 = 1 << 3;
+
+// Platform "application action" modifier (Cmd on macOS, Ctrl elsewhere).
+// Zero before the platform backend is installed, so nothing matches.
+fn action_modifier() -> u32 {
+    jfn_platform_abi::try_get()
+        .map(|p| p.display().action_modifier_flag())
+        .unwrap_or(0)
+}
 
 fn video_player_active() -> bool {
     let guard = coord_slot().lock();
@@ -50,6 +62,13 @@ pub fn jfn_hotkey_classify_keydown(windows_key_code: i32, modifiers: u32) -> u8 
             return HotkeyAction::None as u8;
         }
         return HotkeyAction::ToggleFullscreen as u8;
+    }
+    if windows_key_code == VK_R
+        && (modifiers & action_modifier()) != 0
+        && (modifiers & EVENTFLAG_SHIFT_DOWN) != 0
+        && (modifiers & EVENTFLAG_ALT_DOWN) == 0
+    {
+        return HotkeyAction::ToggleRequests as u8;
     }
     HotkeyAction::None as u8
 }

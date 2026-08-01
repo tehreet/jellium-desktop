@@ -106,7 +106,8 @@
                 windowDecorations: __WINDOW_DECORATIONS__,
                 hideScrollbar: _savedSettings.hideScrollbar !== false,
                 logLevel: _savedSettings.logLevel || '',
-                deviceName: _savedSettings.deviceName || ''
+                deviceName: _savedSettings.deviceName || '',
+                seerrUrl: _savedSettings.seerrUrl || ''
             }
         },
         settingsDescriptions: {
@@ -129,6 +130,7 @@
             advanced: [
                 { key: 'hideScrollbar', displayName: 'Hide Scrollbar', help: 'Hide scrollbars throughout the app. Scrolling with the wheel, trackpad, and keyboard still works. Requires restart.' },
                 { key: 'deviceName', displayName: 'Device Name', help: 'Identifies this machine to the server. Leave blank to use the system hostname.', inputType: 'text', maxLength: 64, placeholder: _savedSettings.deviceNameDefault },
+                { key: 'seerrUrl', displayName: 'Requests (Seerr) URL', help: 'https://requests.example.org — empty disables the Requests view', inputType: 'text', placeholder: 'https://requests.example.org' },
                 { key: 'logLevel', displayName: 'Log Level', help: 'Set the application log verbosity level.', options: [
                     { value: '', title: 'Default (Info)' },
                     { value: 'verbose', title: 'Verbose' },

@@ -13,6 +13,7 @@ const MENU_ID_USER_FIRST: c_int = sys::cef_menu_id_t::MENU_ID_USER_FIRST as c_in
 pub const MENU_ID_TOGGLE_FULLSCREEN: c_int = MENU_ID_USER_FIRST;
 pub const MENU_ID_ABOUT: c_int = MENU_ID_USER_FIRST + 1;
 pub const MENU_ID_EXIT: c_int = MENU_ID_USER_FIRST + 2;
+pub const MENU_ID_REQUESTS: c_int = MENU_ID_USER_FIRST + 3;
 
 use jfn_playback::shutdown::jfn_shutdown_initiate;
 
@@ -29,6 +30,9 @@ pub fn build_closure() -> Box<crate::client::ContextBuilderFn> {
             MENU_ID_TOGGLE_FULLSCREEN,
             Some(&cef::CefString::from("Toggle Fullscreen")),
         );
+        if !jfn_config::seerr_url().is_empty() {
+            m.add_item(MENU_ID_REQUESTS, Some(&cef::CefString::from("Requests")));
+        }
         m.add_item(MENU_ID_ABOUT, Some(&cef::CefString::from("About")));
         m.add_item(MENU_ID_EXIT, Some(&cef::CefString::from("Exit")));
     })
@@ -41,6 +45,9 @@ pub fn dispatch_closure() -> Box<crate::client::ContextDispatcherFn> {
             if let Some(p) = jfn_platform_abi::try_get() {
                 p.toggle_fullscreen();
             }
+            true
+        } else if cmd == MENU_ID_REQUESTS {
+            crate::business_seerr::jfn_seerr_toggle();
             true
         } else if cmd == MENU_ID_ABOUT {
             crate::business_about::jfn_about_open();

@@ -558,6 +558,7 @@ fn run_user_scripts(profile: &ExtraInfo, frame: &Frame) {
         }
     }
     replace_first(&mut code, "__SERVER_URL__", &jfn_config::server_url());
+    replace_first(&mut code, "__SEERR_URL__", &jfn_config::seerr_url());
     replace_first(
         &mut code,
         "__SETTINGS_JSON__",

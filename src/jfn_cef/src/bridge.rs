@@ -105,6 +105,10 @@ impl BrowserBridge for CefBrowserBridge {
         }
     }
 
+    fn toggle_requests(&self) {
+        crate::business_seerr::jfn_seerr_toggle();
+    }
+
     fn undo(&self) {
         let l = jfn_browsers_active();
         if !l.is_null() {

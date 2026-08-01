@@ -27,6 +27,7 @@ use jfn_playback::shutdown::{jfn_shutdown_initiate, jfn_shutting_down};
 
 use jfn_cef::browsers::jfn_browsers_send_external_begin_frame_all;
 use jfn_cef::business_about::jfn_about_open;
+use jfn_cef::business_seerr::jfn_seerr_toggle;
 use jfn_mpv::api::jfn_mpv_set_force_window_position;
 
 // libdispatch / NSAutoreleasePool primitives — shared with the rest of the
@@ -257,6 +258,11 @@ define_class!(
         #[unsafe(method(showAbout:))]
         unsafe fn show_about(&self, _sender: *mut AnyObject) {
             jfn_about_open();
+        }
+
+        #[unsafe(method(toggleRequests:))]
+        unsafe fn toggle_requests(&self, _sender: *mut AnyObject) {
+            jfn_seerr_toggle();
         }
     }
 
@@ -901,6 +907,14 @@ pub fn macos_early_init() {
             "About Jellium Desktop",
             sel!(showAbout:),
             "",
+            Some(mt_obj),
+            0,
+        );
+        add_menu_item(
+            app_menu,
+            "Requests",
+            sel!(toggleRequests:),
+            "R",
             Some(mt_obj),
             0,
         );

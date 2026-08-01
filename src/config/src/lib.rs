@@ -47,6 +47,7 @@ impl Default for JfnWindowGeometry {
 #[derive(Clone, Debug)]
 struct SettingsData {
     server_url: String,
+    seerr_url: String,
     hwdec: String,
     audio_passthrough: String,
     audio_channels: String,
@@ -65,6 +66,7 @@ impl Default for SettingsData {
     fn default() -> Self {
         Self {
             server_url: String::new(),
+            seerr_url: String::new(),
             hwdec: String::new(),
             audio_passthrough: String::new(),
             audio_channels: String::new(),
@@ -88,6 +90,9 @@ impl SettingsData {
         };
         if let Some(s) = v.get("serverUrl").and_then(Value::as_str) {
             self.server_url = s.into();
+        }
+        if let Some(s) = v.get("seerrUrl").and_then(Value::as_str) {
+            self.seerr_url = s.into();
         }
         if let Some(s) = v.get("hwdec").and_then(Value::as_str) {
             self.hwdec = s.into();
@@ -223,6 +228,9 @@ impl SettingsData {
         if !self.device_name.is_empty() {
             o.insert("deviceName".into(), Value::String(self.device_name.clone()));
         }
+        if !self.seerr_url.is_empty() {
+            o.insert("seerrUrl".into(), Value::String(self.seerr_url.clone()));
+        }
         Value::Object(o)
     }
 
@@ -264,6 +272,9 @@ impl SettingsData {
         o.insert("hideScrollbar".into(), Value::Bool(self.hide_scrollbar));
         if !self.device_name.is_empty() {
             o.insert("deviceName".into(), Value::String(self.device_name.clone()));
+        }
+        if !self.seerr_url.is_empty() {
+            o.insert("seerrUrl".into(), Value::String(self.seerr_url.clone()));
         }
         o.insert(
             "deviceNameDefault".into(),
@@ -473,6 +484,7 @@ macro_rules! bool_accessors {
 }
 
 string_accessors!(server_url, set_server_url, server_url);
+string_accessors!(seerr_url, set_seerr_url, seerr_url);
 string_accessors!(hwdec, set_hwdec, hwdec);
 string_accessors!(audio_passthrough, set_audio_passthrough, audio_passthrough);
 string_accessors!(audio_channels, set_audio_channels, audio_channels);

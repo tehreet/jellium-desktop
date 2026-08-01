@@ -49,6 +49,7 @@ pub(crate) enum NativeFunction {
     ThemeColor,
     SetOsdVisible,
     ToggleFullscreen,
+    SeerrToggle,
     GetSavedServerUrl,
     NavigateMain,
     DismissOverlay,
@@ -99,6 +100,7 @@ impl NativeFunction {
             "themeColor" => Self::ThemeColor,
             "setOsdVisible" => Self::SetOsdVisible,
             "toggleFullscreen" => Self::ToggleFullscreen,
+            "seerrToggle" => Self::SeerrToggle,
             "getSavedServerUrl" => Self::GetSavedServerUrl,
             "navigateMain" => Self::NavigateMain,
             "dismissOverlay" => Self::DismissOverlay,
@@ -150,6 +152,7 @@ impl NativeFunction {
             Self::ThemeColor => "themeColor",
             Self::SetOsdVisible => "setOsdVisible",
             Self::ToggleFullscreen => "toggleFullscreen",
+            Self::SeerrToggle => "seerrToggle",
             Self::GetSavedServerUrl => "getSavedServerUrl",
             Self::NavigateMain => "navigateMain",
             Self::DismissOverlay => "dismissOverlay",
@@ -177,9 +180,11 @@ pub(crate) enum InjectedScript {
     MpvAudioPlayer,
     InputPlugin,
     ClientSettings,
+    RequestsButton,
     Csd,
     ContextMenu,
     SelectMenu,
+    SeerrShim,
 }
 
 impl InjectedScript {
@@ -191,9 +196,11 @@ impl InjectedScript {
             "mpv-audio-player.js" => Self::MpvAudioPlayer,
             "input-plugin.js" => Self::InputPlugin,
             "client-settings.js" => Self::ClientSettings,
+            "requests-button.js" => Self::RequestsButton,
             "csd.js" => Self::Csd,
             "context-menu.js" => Self::ContextMenu,
             "select-menu.js" => Self::SelectMenu,
+            "seerr-shim.js" => Self::SeerrShim,
             _ => return None,
         })
     }
@@ -206,9 +213,11 @@ impl InjectedScript {
             Self::MpvAudioPlayer => "mpv-audio-player.js",
             Self::InputPlugin => "input-plugin.js",
             Self::ClientSettings => "client-settings.js",
+            Self::RequestsButton => "requests-button.js",
             Self::Csd => "csd.js",
             Self::ContextMenu => "context-menu.js",
             Self::SelectMenu => "select-menu.js",
+            Self::SeerrShim => "seerr-shim.js",
         }
     }
 
@@ -256,6 +265,7 @@ const WEB_FUNCTIONS: &[NativeFunction] = &[
     NativeFunction::ThemeColor,
     NativeFunction::SetOsdVisible,
     NativeFunction::ToggleFullscreen,
+    NativeFunction::SeerrToggle,
 ];
 
 const WEB_SCRIPTS: &[InjectedScript] = &[
@@ -265,6 +275,7 @@ const WEB_SCRIPTS: &[InjectedScript] = &[
     InjectedScript::MpvAudioPlayer,
     InjectedScript::InputPlugin,
     InjectedScript::ClientSettings,
+    InjectedScript::RequestsButton,
 ];
 const OVERLAY_FUNCTIONS: &[NativeFunction] = &[
     NativeFunction::GetSavedServerUrl,
@@ -277,6 +288,8 @@ const OVERLAY_FUNCTIONS: &[NativeFunction] = &[
 
 const ABOUT_FUNCTIONS: &[NativeFunction] =
     &[NativeFunction::AboutOpenPath, NativeFunction::AboutDismiss];
+
+const SEERR_FUNCTIONS: &[NativeFunction] = &[NativeFunction::SeerrToggle];
 
 const WINDOW_FUNCTIONS: &[NativeFunction] = &[
     NativeFunction::WindowMinimize,
@@ -562,6 +575,14 @@ pub(crate) fn build_for_kind(
         "about" => Some(build_extra_info(
             ABOUT_FUNCTIONS,
             &[],
+            add_ctx_menu,
+            true,
+            shared_textures_enabled,
+            ctx_menu,
+        )),
+        "seerr" => Some(build_extra_info(
+            SEERR_FUNCTIONS,
+            &[InjectedScript::SeerrShim],
             add_ctx_menu,
             true,
             shared_textures_enabled,
